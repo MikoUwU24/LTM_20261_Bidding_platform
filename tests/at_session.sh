@@ -85,4 +85,17 @@ else
     fail_at "AT-09" "logout or abrupt disconnect cleanup failed"
 fi
 
+# REQ-LOG-003: LOGIN gõ sai tên lệnh không được làm lộ mật khẩu trong log
+client_open D
+client_send D "login bob secret1"
+r5=0
+expect_line D "^400 Unknown command$" || r5=1
+grep -q "login REJECT(400)" "$TEST_TMP/logs/server.log" || r5=1
+grep -qE "secret1|secret2" "$TEST_TMP/logs/server.log" && r5=1
+if (( r5 == 0 )); then
+    pass_at "REQ-LOG-003"
+else
+    fail_at "REQ-LOG-003" "password leaked to log or rejection not logged"
+fi
+
 finish_suite

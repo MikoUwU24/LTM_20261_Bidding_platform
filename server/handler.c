@@ -102,7 +102,6 @@ void handler_process_line(session_t *s, char *line) {
     char **argv = &tokens[1];
 
     snprintf(s->cur_cmd, sizeof(s->cur_cmd), "%s", cmd_name);
-    build_log_args(s, cmd_name, argc, argv);
 
     /* Bước 1: tra bảng lệnh */
     const command_t *cmd = NULL;
@@ -114,9 +113,11 @@ void handler_process_line(session_t *s, char *line) {
         }
     }
     if (!cmd) {
+        /* Không log tham số: có thể là LOGIN gõ sai, kèm mật khẩu (REQ-LOG-003) */
         cmd_reply(s, RC_BAD_REQUEST, "Unknown command");
         return;
     }
+    build_log_args(s, cmd_name, argc, argv);
 
     /* Bước 2: Guard đăng nhập */
     if ((cmd->guards & G_AUTH) && s->state == SS_CONNECTED) {
