@@ -1,0 +1,7 @@
+.git
+bin
+data
+logs
+docs
+**/*.o
+**/__pycache__

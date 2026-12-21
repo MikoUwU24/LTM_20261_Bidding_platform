@@ -1,0 +1,14 @@
+# Render Blueprint: https://render.com/docs/blueprint-spec
+services:
+  - type: web
+    name: bidding-platform
+    runtime: docker
+    plan: free
+    region: singapore
+    branch: dev
+    healthCheckPath: /healthz
+    # The free plan has no disk: every deploy erases accounts, rooms and items.
+    autoDeployTrigger: "off"
+    envVars:
+      - key: ADMIN_PASSWORD
+        sync: false
