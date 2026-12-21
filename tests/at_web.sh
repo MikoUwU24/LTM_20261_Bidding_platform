@@ -64,6 +64,22 @@ events A | grep -q 'pass123' && ok=0
 grep -qE 'pass123|adm1n-pass' "$TEST_TMP/logs/server.log" && ok=0
 check "WEB-4" "$ok" "password visible in console history or server log"
 
+# Nhật ký đấu giá: món đã bán và trạng thái phòng, chỉ cho người đã đăng nhập.
+results() { curl -s -m 5 -b "$TEST_TMP/$1.jar" "$URL/api/results"; }
+browser S
+ok=1
+results S | grep -q 'Login required' || ok=0
+send S 'REGISTER seller pass123' >/dev/null; send S 'LOGIN seller pass123' >/dev/null
+send S 'CREATE_ROOM \"Phong 1\"' >/dev/null; sleep 0.2
+send S 'ADD_ITEM \"Binh gom\" \"\" 100000 300000' >/dev/null
+send S 'ADD_ITEM \"Tranh\" \"\" 200000 900000' >/dev/null
+send A 'JOIN_ROOM 1' >/dev/null; send A 'BUY_NOW 1' >/dev/null; send A 'BID 2 210000' >/dev/null
+sleep 0.3
+R="$(results S)"
+grep -qE '"time": "[0-9]{4}-[^"]+", "room": "Phong 1", "name": "Binh gom", "winner": "alice", "price": "300000"' <<<"$R" || ok=0
+grep -q '"live": {"name": "Tranh", "price": "210000", "winner": "alice"}, "pending": 0, "sold": 1' <<<"$R" || ok=0
+check "WEB-9" "$ok" "auction log is wrong or public"
+
 # Giới hạn đăng nhập theo IP do proxy ghi (mục cuối), IP giả ở đầu bị bỏ qua.
 try_login() {
     curl -s -m 5 -o /dev/null -w '%{http_code}' -b "$TEST_TMP/L.jar" -H "X-Forwarded-For: $1" \

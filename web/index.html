@@ -202,6 +202,14 @@
               <ul id="feed" aria-live="polite"></ul>
             </div>
           </section>
+
+          <section class="card" id="results">
+            <h2>Nhật ký đấu giá</h2>
+            <strong>Trạng thái phòng</strong>
+            <div class="table-wrap" id="room-status"></div>
+            <strong id="sold-title">Đã đấu giá thành công</strong>
+            <div class="table-wrap" id="sold-list"></div>
+          </section>
         </div>
 
         <aside class="card" id="admin-panel" hidden>
@@ -550,6 +558,7 @@
         if (S.roomId) refreshItems();
       }
       if (userChanged) pollAdmin();
+      if (S.user && (userChanged || roomChanged)) refreshResults();
     }
 
     function onReply(text) {
@@ -589,6 +598,7 @@
         case 'UNSOLD': addFeed(`Không bán được: ${name}.`); break;
       }
       if (/^(ITEM_|AUCTION_START|SOLD|UNSOLD)/.test(evt)) refreshItems();
+      if (/^(ITEM_|AUCTION_START|NEW_BID|SOLD|UNSOLD)/.test(evt)) refreshResults();
       render();
     }
 
@@ -621,6 +631,41 @@
       } catch (e) {}
     }
     setInterval(pollAdmin, 2000);
+
+    function renderResults(d) {
+      const status = r => r.live ? '<span class="badge live">Đang đấu giá</span>'
+        : `<span class="badge">${r.sold + r.unsold ? 'Đã xong' : 'Chưa có vật phẩm'}</span>`;
+      $('room-status').innerHTML = d.rooms.length ? `<table>
+        <thead><tr><th>Phòng</th><th>Trạng thái</th><th>Đang đấu</th><th>Giá hiện tại</th><th>Dẫn đầu</th><th>Đang chờ</th><th>Đã bán</th><th>Không bán được</th></tr></thead>
+        <tbody>${d.rooms.map(r => `<tr>
+          <td class="text">${esc(r.name)}</td><td>${status(r)}</td>
+          <td class="text">${r.live ? esc(r.live.name) : ''}</td><td class="num">${r.live ? vnd(r.live.price) : ''}</td>
+          <td>${r.live && r.live.winner !== '-' ? esc(r.live.winner) : ''}</td>
+          <td class="num">${r.pending}</td><td class="num">${r.sold}</td><td class="num">${r.unsold}</td>
+        </tr>`).join('')}</tbody></table>` : '<p class="muted">Chưa có phòng nào.</p>';
+      $('sold-title').textContent = `Đã đấu giá thành công (${d.sold_total})` +
+        (d.sold_total > d.sold.length ? ` — ${d.sold.length} món mới nhất` : '');
+      $('sold-list').innerHTML = d.sold.length ? `<table>
+        <thead><tr><th>Thời gian</th><th>Vật phẩm</th><th>Phòng</th><th>Người thắng</th><th>Giá bán</th></tr></thead>
+        <tbody>${d.sold.map(i => `<tr>
+          <td class="num">${esc(i.time)}</td><td class="text">${esc(i.name)}</td><td class="text">${esc(i.room)}</td>
+          <td>${esc(i.winner)}</td><td class="num">${vnd(i.price)}</td>
+        </tr>`).join('')}</tbody></table>` : '<p class="muted">Chưa có vật phẩm nào được bán.</p>';
+    }
+
+    let resultsTimer = null;
+    function refreshResults() { // several events often arrive together
+      clearTimeout(resultsTimer);
+      resultsTimer = setTimeout(async () => {
+        if (!S.user) return;
+        try {
+          const res = await fetch('/api/results');
+          if (res.ok) renderResults(await res.json());
+        } catch (e) {}
+      }, 300);
+    }
+    // Events only cover the current room; poll for the others.
+    setInterval(() => { if (!document.hidden) refreshResults(); }, 15000);
 
     /* ---------- User input ---------- */
     function onSubmit(id, fn) {

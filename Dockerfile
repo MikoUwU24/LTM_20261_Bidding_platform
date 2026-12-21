@@ -14,7 +14,8 @@ RUN useradd --system --no-create-home app && mkdir data logs && chown app data l
 COPY --from=build /src/bin/server ./bin/server
 COPY web ./web
 COPY deploy/start.sh ./deploy/start.sh
-ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+# POSIX TZ string, needs no tzdata: log times in Vietnam time (UTC+7).
+ENV TZ=ICT-7 PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 USER app
 EXPOSE 8080
 CMD ["bash", "deploy/start.sh"]

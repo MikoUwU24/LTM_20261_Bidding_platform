@@ -346,6 +346,78 @@ def read_text_file(rel_path: str, tail_lines: int) -> str:
         return f"Error reading {rel_path}: {e}"
 
 
+FIELD_RE = re.compile(r'"([^"]*)"|(\S+)')
+SOLD_RE = re.compile(r"\[([^\]]+)\] \[INFO \] room=\d+ SOLD item=(\d+) to=")
+RESULTS_MAX = 50
+
+
+def read_records(rel_path: str, fields: int) -> list:
+    """Parse a data file (docs/specs/04 section 2), skipping malformed lines."""
+    try:
+        with open(os.path.join(ROOT_DIR, rel_path), encoding="utf-8", errors="replace") as f:
+            rows = [[a or b for a, b in FIELD_RE.findall(line)] for line in f]
+    except OSError:
+        return []
+    return [r for r in rows if len(r) == fields]
+
+
+class SoldTimes:
+    """Item id -> time sold. items.txt has no time, so it comes from server.log,
+    reading only what was appended since the last call."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.offset = 0
+        self.times = {}
+
+    def get(self) -> dict:
+        with self.lock:
+            try:
+                with open(os.path.join(ROOT_DIR, "logs/server.log"), "rb") as f:
+                    if f.seek(0, os.SEEK_END) < self.offset:  # log was replaced
+                        self.offset = 0
+                        self.times = {}
+                    f.seek(self.offset)
+                    for line in f:
+                        if not line.endswith(b"\n"):
+                            break  # still being written
+                        self.offset += len(line)
+                        m = SOLD_RE.match(line.decode("utf-8", errors="replace"))
+                        if m:
+                            self.times[m.group(2)] = m.group(1)
+            except OSError:
+                pass
+            return dict(self.times)
+
+
+SOLD_TIMES = SoldTimes()
+
+
+def auction_results() -> dict:
+    rooms = {}
+    for room_id, owner, name in read_records("data/rooms.txt", 3):
+        rooms[room_id] = {"id": room_id, "name": name, "owner": owner, "live": None,
+                          "pending": 0, "sold": 0, "unsold": 0}
+    times = SOLD_TIMES.get()
+    sold = []
+    for item_id, room_id, status, _, _, price, winner, name, _ in read_records("data/items.txt", 9):
+        room = rooms.get(room_id)
+        if room is None:
+            continue
+        if status == "ON_AUCTION":
+            room["live"] = {"name": name, "price": price, "winner": winner}
+        elif status == "PENDING":
+            room["pending"] += 1
+        elif status == "UNSOLD":
+            room["unsold"] += 1
+        elif status == "SOLD":
+            room["sold"] += 1
+            sold.append({"id": item_id, "time": times.get(item_id, ""), "room": room["name"],
+                         "name": name, "winner": winner, "price": price})
+    sold.sort(key=lambda s: (s["time"], int(s["id"])), reverse=True)
+    return {"rooms": list(rooms.values()), "sold": sold[:RESULTS_MAX], "sold_total": len(sold)}
+
+
 class GatewayHandler(BaseHTTPRequestHandler):
     timeout = 30  # drop clients that stall while sending a request
 
@@ -438,6 +510,11 @@ class GatewayHandler(BaseHTTPRequestHandler):
             self._send_json(401, {"error": "No session"})
         elif path == "/api/events":
             self._stream_events(sess)
+        elif path == "/api/results":
+            if sess.user is None:
+                self._send_json(403, {"error": "Login required"})
+                return
+            self._send_json(200, auction_results())
         elif path == "/api/files":
             if not sess.is_admin():
                 self._send_json(403, {"error": "Admin only"})
