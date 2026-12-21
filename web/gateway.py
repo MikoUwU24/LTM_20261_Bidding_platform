@@ -470,7 +470,9 @@ class GatewayHandler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         if sid:
             secure = "; Secure" if self.headers.get("X-Forwarded-Proto") == "https" else ""
-            self.send_header("Set-Cookie", f"{SESSION_COOKIE}={sid}; Path=/; HttpOnly; SameSite=Strict{secure}")
+            # Not Strict: opening the site from a link would drop the session and leave
+            # the account logged in. Lax still withholds the cookie from cross-site POSTs.
+            self.send_header("Set-Cookie", f"{SESSION_COOKIE}={sid}; Path=/; HttpOnly; SameSite=Lax{secure}")
         self.end_headers()
         self.wfile.write(data)
 
