@@ -407,7 +407,10 @@
           body: JSON.stringify(body)
         });
         if (res.status === 401) location.reload(); // gateway restarted
-        else if (!res.ok) showError(res.status === 502 ? 'Không kết nối được server đấu giá.' : 'Yêu cầu không hợp lệ.');
+        else if (!res.ok) showError({
+          429: 'Bạn thử quá nhiều lần. Hãy đợi vài phút rồi thử lại.',
+          502: 'Không kết nối được server đấu giá.'
+        }[res.status] || 'Yêu cầu không hợp lệ.');
         return res.ok;
       } catch (e) {
         showError('Không kết nối được web gateway.');

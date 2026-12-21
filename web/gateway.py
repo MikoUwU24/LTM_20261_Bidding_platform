@@ -4,6 +4,7 @@ Web gateway for the LTM TCP bidding platform.
 Bridges browsers (HTTP + SSE) to the C TCP server. Each browser gets its own
 session cookie and its own TCP connection, so one browser is one logged-in user.
 """
+import gzip
 import json
 import os
 import queue
@@ -22,7 +23,11 @@ ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATIC_INDEX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "index.html")
 TCP_HOST = os.environ.get("TCP_HOST", "127.0.0.1")
 TCP_PORT = int(os.environ.get("TCP_PORT", "5500"))
+WEB_HOST = os.environ.get("WEB_HOST", "127.0.0.1")  # a tunnel or proxy exposes it, not the LAN
 WEB_PORT = int(os.environ.get("WEB_PORT", "8080"))
+# Set to 1 only behind a proxy that appends the real address to X-Forwarded-For.
+# Some tunnels (localhost.run) pass the visitor's own header through instead.
+TRUST_PROXY = os.environ.get("TRUST_PROXY", "") == "1"
 ADMIN_USER = os.environ.get("ADMIN_USER", "admin")
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
 
@@ -30,11 +35,18 @@ SESSION_COOKIE = "bp_session"
 SESSION_IDLE_SEC = 300  # log the user out this long after their last tab closes
 HISTORY_MAX = 250
 MAX_BODY = 64 * 1024
+MAX_SESSIONS = 300
+MAX_TABS = 8  # event streams per browser; each one holds a thread
+LIMIT_WINDOW_SEC = 300
+# LOGIN counts failures per client IP and target account, REGISTER per client IP.
+# A whole class may share one IP, so these are generous.
+LIMITS = {"LOGIN": 30, "REGISTER": 60}
 
 USERNAME_RE = re.compile(r"[A-Za-z0-9_]{3,32}")
 PASSWORD_RE = re.compile(r"[!#-~]{4,64}")
 LOGIN_RE = re.compile(r" *LOGIN +([A-Za-z0-9_]{3,32}) +[!#-~]+ *")
 CREDENTIAL_RE = re.compile(r"^(\s*\"?(?:LOGIN|REGISTER)\"?\s+\S+\s+).+$", re.IGNORECASE)
+LIMITED_RE = re.compile(r' *"?(LOGIN|REGISTER)(?=[" ]|$)"? *"?([^" ]*)')
 CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 ROOM_ENTER_RE = re.compile(r"(?:201 Room created|200 Joined room) (\d+)")
 
@@ -48,6 +60,40 @@ STREAM_TESTS = {
 
 class ServerUnavailable(Exception):
     pass
+
+
+class TooManyRequests(Exception):
+    pass
+
+
+class RateLimiter:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.hits = {}  # (command, who) -> times
+
+    def hit(self, command: str, who):
+        now = time.monotonic()
+        with self.lock:
+            times = self.hits.setdefault((command, who), deque())
+            while times and times[0] < now - LIMIT_WINDOW_SEC:
+                times.popleft()
+            if len(times) >= LIMITS[command]:
+                raise TooManyRequests
+            times.append(now)
+
+    def refund(self, command: str, who):
+        with self.lock:
+            times = self.hits.get((command, who))
+            if times:
+                times.pop()
+
+    def prune(self):
+        old = time.monotonic() - LIMIT_WINDOW_SEC
+        with self.lock:
+            self.hits = {k: t for k, t in self.hits.items() if t and t[-1] >= old}
+
+
+LIMITER = RateLimiter()
 
 
 def mask_password(line: str) -> str:
@@ -106,8 +152,8 @@ class BrowserSession:
         self.sock = None
         self.user = None
         self.room_id = None
-        # One entry per request still waiting for its reply: the username for a
-        # LOGIN, else None. The server answers in order, so a reply always belongs
+        # One entry per request still waiting for its reply: (username, client IP)
+        # for a LOGIN, else None. The server answers in order, so a reply always belongs
         # to the oldest entry. Admin rights depend on this pairing.
         self.pending = deque()
         self.subscribers = []
@@ -139,6 +185,8 @@ class BrowserSession:
     def subscribe(self) -> queue.Queue:
         q = queue.Queue()
         with self.lock:
+            if len(self.subscribers) >= MAX_TABS:
+                raise TooManyRequests
             q.put({"kind": "HISTORY", "events": self.history})
             q.put(self.state())
             self.subscribers.append(q)
@@ -182,14 +230,18 @@ class BrowserSession:
             self._drop(f"Send error: {e}")
             raise ServerUnavailable(str(e)) from e
 
-    def send_line(self, line: str):
+    def send_line(self, line: str, ip: str):
         """line must be non-blank and free of control characters: exactly one reply."""
         ensure_admin_account()
         with self.lock:
             if self.sock is None:
                 self._connect()
+            limited = LIMITED_RE.match(line)
+            if limited:
+                command, user = limited.groups()
+                LIMITER.hit(command, (ip, user) if command == "LOGIN" else ip)
             m = LOGIN_RE.fullmatch(line)
-            self.pending.append(m.group(1) if m else None)
+            self.pending.append((m.group(1), ip) if m else None)
             self._send((line + "\r\n").encode("utf-8"))
             self._emit("TX", mask_password(line))
 
@@ -212,10 +264,12 @@ class BrowserSession:
         if text.startswith("NOTIFY "):
             self._emit("NOTIFY", text)
             return
-        login_user = self.pending.popleft() if self.pending else None
+        login = self.pending.popleft() if self.pending else None
         before = (self.user, self.room_id)
         if text == "200 Login successful":
-            self.user = login_user or "?"
+            self.user = login[0] if login else "?"
+            if login:
+                LIMITER.refund("LOGIN", (login[1], login[0]))
         elif text == "200 Logged out":
             self.user = None
             self.room_id = None
@@ -254,9 +308,26 @@ SESSIONS = {}
 SESSIONS_LOCK = threading.Lock()
 
 
+def create_session() -> str:
+    """Return a new session id. When full, replace the stalest logged-out one."""
+    evicted = None
+    with SESSIONS_LOCK:
+        if len(SESSIONS) >= MAX_SESSIONS:
+            unused = [k for k, s in SESSIONS.items() if not s.subscribers and s.user is None]
+            if not unused:
+                raise TooManyRequests
+            evicted = SESSIONS.pop(min(unused, key=lambda k: SESSIONS[k].last_seen))
+        sid = secrets.token_urlsafe(32)
+        SESSIONS[sid] = BrowserSession()
+    if evicted:
+        evicted.disconnect()
+    return sid
+
+
 def reap_sessions():
     while True:
         time.sleep(30)
+        LIMITER.prune()
         limit = time.time() - SESSION_IDLE_SEC
         with SESSIONS_LOCK:
             idle = [k for k, s in SESSIONS.items() if not s.subscribers and s.last_seen < limit]
@@ -276,8 +347,15 @@ def read_text_file(rel_path: str, tail_lines: int) -> str:
 
 
 class GatewayHandler(BaseHTTPRequestHandler):
+    timeout = 30  # drop clients that stall while sending a request
+
     def log_message(self, fmt, *args):
         return
+
+    def _client_ip(self) -> str:
+        # The proxy appends the address it saw, so only the last entry is trusted.
+        forwarded = self.headers.get("X-Forwarded-For", "") if TRUST_PROXY else ""
+        return forwarded.split(",")[-1].strip() or self.client_address[0]
 
     def _session(self):
         try:
@@ -300,27 +378,41 @@ class GatewayHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _send_index(self):
+        sid = None
+        if self._session() is None:
+            try:
+                sid = create_session()
+            except TooManyRequests:
+                self._send_json(503, {"error": "Too many visitors, try again later"})
+                return
         with open(STATIC_INDEX, "rb") as f:
             data = f.read()
+        compress = "gzip" in self.headers.get("Accept-Encoding", "")
+        if compress:  # free tunnels throttle by bandwidth
+            data = gzip.compress(data)
         self.send_response(200)
+        if compress:
+            self.send_header("Content-Encoding", "gzip")
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
-        if self._session() is None:
-            sid = secrets.token_urlsafe(32)
-            with SESSIONS_LOCK:
-                SESSIONS[sid] = BrowserSession()
-            self.send_header("Set-Cookie", f"{SESSION_COOKIE}={sid}; Path=/; HttpOnly; SameSite=Strict")
+        if sid:
+            secure = "; Secure" if self.headers.get("X-Forwarded-Proto") == "https" else ""
+            self.send_header("Set-Cookie", f"{SESSION_COOKIE}={sid}; Path=/; HttpOnly; SameSite=Strict{secure}")
         self.end_headers()
         self.wfile.write(data)
 
     def _stream_events(self, sess: BrowserSession):
+        try:
+            q = sess.subscribe()
+        except TooManyRequests:
+            self._send_json(429, {"error": "Too many tabs"})
+            return
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-cache")
-        self.end_headers()
-        q = sess.subscribe()
         try:
+            self.end_headers()
             while True:
                 try:
                     msg = f"data: {json.dumps(q.get(timeout=10), ensure_ascii=False)}\n\n"
@@ -337,6 +429,9 @@ class GatewayHandler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if path in ("/", "/index.html"):
             self._send_index()
+            return
+        if path == "/healthz":  # no session, unlike "/"
+            self._send_json(200, {"ok": True})
             return
         sess = self._session()
         if sess is None:
@@ -379,7 +474,7 @@ class GatewayHandler(BaseHTTPRequestHandler):
                 if not isinstance(line, str) or not line.strip() or CONTROL_RE.search(line):
                     self._send_json(400, {"error": "Command must be one non-empty line"})
                     return
-                sess.send_line(line)
+                sess.send_line(line, self._client_ip())
             elif path == "/api/stream_test":
                 name = body.get("name")
                 if not isinstance(name, str) or name not in STREAM_TESTS:
@@ -391,6 +486,9 @@ class GatewayHandler(BaseHTTPRequestHandler):
             else:
                 self._send_json(404, {"error": "Not found"})
                 return
+        except TooManyRequests:
+            self._send_json(429, {"error": "Too many attempts, try again later"})
+            return
         except ServerUnavailable as e:
             self._send_json(502, {"error": f"TCP server unavailable: {e}"})
             return
@@ -407,7 +505,7 @@ def main():
     except ServerUnavailable as e:
         print(f"Warning: TCP server not reachable yet: {e}", flush=True)
     threading.Thread(target=reap_sessions, daemon=True).start()
-    httpd = ThreadingHTTPServer(("0.0.0.0", WEB_PORT), GatewayHandler)
+    httpd = ThreadingHTTPServer((WEB_HOST, WEB_PORT), GatewayHandler)
     print(f"Web gateway running at http://localhost:{WEB_PORT} -> TCP {TCP_HOST}:{TCP_PORT}", flush=True)
     httpd.serve_forever()
 
