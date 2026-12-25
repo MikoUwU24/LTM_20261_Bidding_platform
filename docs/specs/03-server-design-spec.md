@@ -61,7 +61,9 @@ Mọi hằng số có `#ifndef X / #define X ... / #endif` để ghi đè bằng
 | `SALT_LEN` | `16` | ký tự hex |
 | `HASH_ROUNDS` | `1000` | |
 | `DATA_DIR`, `LOG_FILE` | `"data"`, `"logs/server.log"` | |
-| `ACCOUNTS_FILE`, `ROOMS_FILE`, `ITEMS_FILE` | `"data/accounts.txt"`… | |
+| `DB_FILE` | `"data/bidding.db"` | ADR-11 |
+| `DB_BUSY_TIMEOUT_MS` | `500` | Thời gian chờ tối đa khi CSDL bị khóa |
+| `DB_MAX_COLUMNS` | `16` | Số cột tối đa của một truy vấn |
 
 Mã phản hồi: `enum { RC_OK = 200, RC_CREATED = 201, RC_BAD_REQUEST = 400, RC_UNAUTHORIZED = 401, RC_FORBIDDEN = 403, RC_NOT_FOUND = 404, RC_CONFLICT = 409, RC_INVALID_PRICE = 422, RC_INTERNAL = 500, RC_BUSY = 503 };`
 
@@ -171,7 +173,7 @@ Bảng `command_t` (chép nguyên spec 02 §3) nằm trong `handler.c`, viết s
 ```c
 typedef struct { char username[MAX_USERNAME + 1]; char salt[SALT_LEN + 1]; char hash[17]; } account_t;
 
-int  account_load(void);                     /* đọc ACCOUNTS_FILE; thiếu file = rỗng; 0/-1 */
+int  account_load(void);                     /* nạp bảng accounts; 0/-1 */
 /* 0 = OK, ACC_ERR_EXISTS, ACC_ERR_FULL, ACC_ERR_IO */
 int  account_register(const char *username, const char *password);
 int  account_verify(const char *username, const char *password);   /* 1 = đúng */
@@ -192,7 +194,7 @@ typedef struct {
 } room_t;
 
 int     room_load(void);
-int     room_save(void);
+int     room_save(const room_t *r);      /* thêm phòng mới; 0/-1 */
 room_t *room_find(int room_id);
 room_t *room_at(int index);              /* duyệt; NULL nếu slot trống */
 int     room_capacity(void);             /* = MAX_ROOMS */
@@ -212,6 +214,7 @@ typedef enum { IS_PENDING = 0, IS_ON_AUCTION, IS_SOLD, IS_UNSOLD, IS_REMOVED } i
 
 typedef struct {
     int           in_use;
+    int           dirty;                      /* 1 = thay đổi chưa ghi được */
     int           id;
     int           room_id;
     item_status_t status;
@@ -222,7 +225,7 @@ typedef struct {
 } item_t;
 
 int         item_load(void);
-int         item_save(void);
+int         item_save(item_t *it);       /* lưu it và các vật phẩm còn dirty; 0/-1 */
 item_t     *item_find(int item_id);
 item_t     *item_find_in_room(int item_id, int room_id);   /* NULL nếu không thuộc phòng */
 item_t     *item_next_pending(int room_id);                /* id nhỏ nhất ở PENDING */
@@ -258,13 +261,14 @@ int cmd_buy_now(session_t *s, int argc, char *argv[]);
 
 ### 4.7 `server/storage.h` — sở hữu: Chặng 1B
 ```c
-/* Gọi cb cho từng dòng (đã bỏ \r\n, bỏ dòng rỗng). File không tồn tại → 0 (rỗng).
-   cb trả -1 → dừng, hàm trả -1. */
-typedef int (*storage_line_cb)(char *line, void *ctx);
-int storage_read_lines(const char *path, storage_line_cb cb, void *ctx);
-/* Mở "<path>.tmp", gọi writer(fp, ctx), fflush, fclose, rename → path. Lỗi → remove tmp, trả -1. */
-typedef int (*storage_writer)(FILE *fp, void *ctx);
-int storage_write_file(const char *path, storage_writer writer, void *ctx);
+/* Lớp duy nhất gọi SQLite (ADR-11). Mọi hàm trả 0 = OK, -1 = lỗi. */
+int  storage_open(const char *path);     /* tạo file và bảng nếu chưa có */
+void storage_close(void);
+typedef int (*storage_row_cb)(int ncol, char **col, void *ctx);
+int  storage_query(const char *sql, storage_row_cb cb, void *ctx);
+/* types: 'i' = long long, 's' = const char *, theo thứ tự các tham số '?' */
+int  storage_run(const char *sql, const char *types, ...);
+const char *storage_error(void);
 ```
 
 ### 4.8 `server/logger.h` — sở hữu: Chặng 1B
@@ -352,4 +356,4 @@ if r.current_item_id == 0: auction_start_next(r, now)
 - Mảng tĩnh `static` trong từng `.c`; không `malloc` cho dữ liệu nghiệp vụ.
 - Mọi copy chuỗi: `snprintf(dst, sizeof dst, "%s", src)` hoặc `strncpy` + gán `'\0'`.
 - Mỗi hàm lệnh gọi `cmd_reply` đúng một lần ở **mọi** nhánh trả về.
-- Lưu file thất bại sau khi đã đổi bộ nhớ: vẫn giữ trạng thái bộ nhớ, log `ERROR`, phản hồi như thành công (dữ liệu sẽ ghi lại ở lần lưu kế tiếp). Ngoại lệ: `REGISTER` lỗi lưu → hoàn tác, `500`.
+- Ghi CSDL thất bại sau khi đã đổi bộ nhớ: vẫn giữ trạng thái bộ nhớ, log `ERROR`, phản hồi như thành công; vật phẩm được đánh dấu `dirty` và ghi bù ở lần `item_save()` kế tiếp. Ngoại lệ: `REGISTER`, `CREATE_ROOM`, `ADD_ITEM` lỗi lưu → hoàn tác, `500`.

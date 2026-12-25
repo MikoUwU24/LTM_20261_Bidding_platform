@@ -8,6 +8,7 @@
 #include "server/logger.h"
 #include "server/room.h"
 #include "server/session.h"
+#include "server/storage.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -139,9 +140,14 @@ int main(int argc, char *argv[]) {
     logger_init(LOG_FILE);
     session_init_all();
 
-    account_load();
-    room_load();
-    item_load();
+    /* Dừng ngay nếu không nạp được, tránh chạy với dữ liệu rỗng */
+    if (storage_open(DB_FILE) < 0 || account_load() < 0 ||
+        room_load() < 0 || item_load() < 0) {
+        fprintf(stderr, "Cannot load %s: %s\n", DB_FILE, storage_error());
+        logger_log(LOG_ERROR, "server", "STORAGE load %s failed: %s",
+                   DB_FILE, storage_error());
+        return 1;
+    }
     auction_resume_all(time(NULL));
 
     int listenfd = socket(AF_INET, SOCK_STREAM, 0);
@@ -234,6 +240,7 @@ int main(int argc, char *argv[]) {
     }
 
     close(listenfd);
+    storage_close();
     logger_close();
     return 0;
 }

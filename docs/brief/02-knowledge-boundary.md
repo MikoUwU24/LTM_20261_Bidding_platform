@@ -48,7 +48,8 @@
 | `strtoll` + `errno == ERANGE` | Parse giá an toàn, chống tràn số | Thư viện chuẩn C |
 | `rand()`, `srand()`, `getpid()` | Sinh salt (ADR-06) | Thư viện chuẩn C / Ch5 (process id) |
 | Hàm băm FNV-1a tự viết | Không lưu mật khẩu rõ mà không thêm thư viện | ADR-06 |
+| `libsqlite3`, chỉ trong `server/storage.c` | Lưu trữ an toàn khi crash, ghi từng dòng; không có trong slide, người dùng cho phép | ADR-11 |
 
 ## 4. Cấm dùng
 
-`fork`, `wait*`, `pthread_*`, mutex, `SIGALRM`, `alarm`, `poll`, `epoll`, `SIGIO`/signal-driven I/O, `aio_*`, UDP (`sendto/recvfrom`), broadcast, `getaddrinfo`, `sprintf`, `strcpy`/`strcat`/`gets` trên dữ liệu mạng, mọi thư viện ngoài (OpenSSL, libcrypt, libevent, cJSON…), C++ STL.
+`fork`, `wait*`, `pthread_*`, mutex, `SIGALRM`, `alarm`, `poll`, `epoll`, `SIGIO`/signal-driven I/O, `aio_*`, UDP (`sendto/recvfrom`), broadcast, `getaddrinfo`, `sprintf`, `strcpy`/`strcat`/`gets` trên dữ liệu mạng, mọi thư viện ngoài trừ SQLite (OpenSSL, libcrypt, libevent, cJSON…), C++ STL.

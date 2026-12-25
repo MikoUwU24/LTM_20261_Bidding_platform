@@ -325,13 +325,13 @@ Nếu `price >= buy_now_price`, lệnh được xử lý như **mua ngay** ở g
 
 ## 7. Lưu trữ dữ liệu và ghi log
 
-Dữ liệu được lưu trong thư mục `data/` dưới dạng file văn bản, nạp vào bộ nhớ khi khởi động và ghi lại khi có thay đổi:
+Dữ liệu được lưu trong thư mục `data/` trong file SQLite `bidding.db`, nạp vào bộ nhớ khi khởi động; mỗi thay đổi chỉ ghi dòng liên quan:
 
-| File | Nội dung (mỗi dòng một bản ghi) |
+| Bảng | Cột |
 |------|------|
-| `data/accounts.txt` | `username password_hash` |
-| `data/rooms.txt` | `room_id owner "room_name"` |
-| `data/items.txt` | `item_id room_id status start_price buy_now_price current_price winner "name" "desc"` |
+| `accounts` | `username`, `salt`, `hash` |
+| `rooms` | `id`, `owner`, `name` |
+| `items` | `id`, `room_id`, `status`, `start_price`, `buy_now_price`, `current_price`, `winner`, `name`, `description` |
 
 Mật khẩu được lưu dưới dạng **hash có salt**, không lưu bản rõ.
 
@@ -371,7 +371,7 @@ Mỗi dòng gồm: thời gian, mức độ (`INFO`/`WARN`/`ERROR`), chủ thể
 │   ├── item.c/.h         # Đăng bán, rút vật phẩm, hàng đợi
 │   ├── auction.c/.h      # Tố giá, mua ngay, bộ đếm ngược
 │   ├── handler.c/.h      # Phân tích lệnh và kiểm tra quyền
-│   ├── storage.c/.h      # Đọc/ghi file dữ liệu
+│   ├── storage.c/.h      # Đọc/ghi CSDL SQLite
 │   └── logger.c/.h       # Ghi log
 ├── client/
 │   ├── main.c            # Giao diện dòng lệnh, select() trên stdin + socket
@@ -387,7 +387,7 @@ Client dùng `select()` đồng thời trên `stdin` và socket để vừa nh�
 
 ## 9. Biên dịch và chạy
 
-**Yêu cầu:** Linux (hoặc WSL), `gcc`, `make`.
+**Yêu cầu:** Linux (hoặc WSL), `gcc`, `make`, `libsqlite3-dev` (`sudo apt install libsqlite3-dev`). Chạy kiểm thử và web gateway cần thêm `python3`.
 
 ```bash
 # Biên dịch
@@ -416,7 +416,7 @@ LIST_ROOMS
 |---|----------|:----:|---------------|
 | 1 | Xử lý truyền dòng | 1 | Mục [3](#3-xử-lý-truyền-dòng-tcp-stream): đóng khung `\r\n`, bộ đệm nhận/gửi theo từng client, xử lý nhận thiếu/dính gói, gửi một phần — `common/stream.c` |
 | 2 | Cài đặt cơ chế vào/ra socket trên server | 2 | Mục [4](#4-cơ-chế-vàora-socket-trên-server): `select()` + socket không chặn, tích hợp timer — `server/main.c` |
-| 3 | Đăng ký và quản lý tài khoản | 2 | `REGISTER`, kiểm tra trùng username, hash mật khẩu, lưu file — `server/account.c`, `server/storage.c` |
+| 3 | Đăng ký và quản lý tài khoản | 2 | `REGISTER`, kiểm tra trùng username, hash mật khẩu, lưu SQLite — `server/account.c`, `server/storage.c` |
 | 4 | Đăng nhập và quản lý phiên | 2 | `LOGIN`/`LOGOUT`, một tài khoản một phiên, hủy phiên khi mất kết nối — `server/session.c` |
 | 5 | Kiểm soát quyền truy cập phòng đấu giá | 1 | Mục [6.1](#61-trạng-thái-phiên-và-kiểm-soát-quyền-truy-cập): kiểm tra đăng nhập, thành viên phòng, vai trò chủ phòng — `server/handler.c` |
 | 6 | Tạo phòng đấu giá | 1 | `CREATE_ROOM` — `server/room.c` |

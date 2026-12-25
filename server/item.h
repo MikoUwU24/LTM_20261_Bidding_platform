@@ -14,6 +14,7 @@ typedef enum {
 
 typedef struct {
     int           in_use;
+    int           dirty;    /* 1 = thay đổi chưa ghi được vào CSDL */
     int           id;
     int           room_id;
     item_status_t status;
@@ -26,7 +27,7 @@ typedef struct {
 } item_t;
 
 int         item_load(void);
-int         item_save(void);
+int         item_save(item_t *it);   /* lưu it và các vật phẩm còn dirty; 0/-1 */
 item_t     *item_find(int item_id);
 item_t     *item_find_in_room(int item_id, int room_id);
 item_t     *item_next_pending(int room_id);

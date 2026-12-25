@@ -74,13 +74,15 @@ echo ""
 echo "==================== MÀN HÌNH CLIENT: CAROL (Người mua 2) =================="
 cat "$DEMO/carol.out"
 echo ""
-echo "==================== DỮ LIỆU LƯU TRỮ (data/*.txt) =========================="
-echo "--- data/accounts.txt ---"
-cat "$DEMO/data/accounts.txt"
-echo "--- data/rooms.txt ---"
-cat "$DEMO/data/rooms.txt"
-echo "--- data/items.txt ---"
-cat "$DEMO/data/items.txt"
+echo "==================== DỮ LIỆU LƯU TRỮ (data/bidding.db) ====================="
+python3 - "$DEMO/data/bidding.db" <<'PY'
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+for table in ("accounts", "rooms", "items"):
+    print(f"--- {table} ---")
+    for row in db.execute(f"SELECT * FROM {table}"):
+        print(*row)
+PY
 echo ""
 echo "==================== FILE LOG (logs/server.log) ============================"
 cat "$DEMO/logs/server.log"

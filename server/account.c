@@ -2,7 +2,6 @@
 #include "common/parse.h"
 #include "server/logger.h"
 #include "server/storage.h"
-#include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -46,14 +45,9 @@ static account_t *find_account(const char *username) {
     return NULL;
 }
 
-static int account_line_cb(char *line, void *ctx) {
+static int account_row_cb(int ncol, char **tokens, void *ctx) {
+    (void)ncol;
     (void)ctx;
-    char *tokens[4];
-    int n = parse_tokenize(line, tokens, 4);
-    if (n != 3) {
-        logger_log(LOG_WARN, "server", "STORAGE invalid account line");
-        return 0;
-    }
     if (!parse_valid_username(tokens[0]) ||
         strlen(tokens[1]) != SALT_LEN ||
         strlen(tokens[2]) != 16) {
@@ -73,22 +67,10 @@ static int account_line_cb(char *line, void *ctx) {
     return 0;
 }
 
-static int account_writer_cb(FILE *fp, void *ctx) {
-    (void)ctx;
-    for (int i = 0; i < g_account_count; i++) {
-        if (fprintf(fp, "%s %s %s\n",
-                    g_accounts[i].username,
-                    g_accounts[i].salt,
-                    g_accounts[i].hash) < 0) {
-            return -1;
-        }
-    }
-    return 0;
-}
-
 int account_load(void) {
     g_account_count = 0;
-    return storage_read_lines(ACCOUNTS_FILE, account_line_cb, NULL);
+    return storage_query("SELECT username, salt, hash FROM accounts ORDER BY rowid",
+                         account_row_cb, NULL);
 }
 
 int account_register(const char *username, const char *password) {
@@ -102,10 +84,11 @@ int account_register(const char *username, const char *password) {
     account_hash(a->salt, password, a->hash);
     g_account_count++;
 
-    if (storage_write_file(ACCOUNTS_FILE, account_writer_cb, NULL) < 0) {
+    if (storage_run("INSERT INTO accounts (username, salt, hash) VALUES (?, ?, ?)",
+                    "sss", a->username, a->salt, a->hash) < 0) {
         g_account_count--;
-        logger_log(LOG_ERROR, "server", "STORAGE write %s failed: %s",
-                   ACCOUNTS_FILE, strerror(errno));
+        logger_log(LOG_ERROR, "server", "STORAGE write accounts failed: %s",
+                   storage_error());
         return ACC_ERR_IO;
     }
     return ACC_OK;

@@ -21,7 +21,7 @@ void auction_start_next(room_t *r, time_t now) {
     next->status = IS_ON_AUCTION;
     next->current_price = next->start_price;
     next->winner[0] = '\0';
-    item_save();
+    item_save(next);
 
     r->current_item_id = next->id;
     r->countdown_stage = 0;
@@ -46,14 +46,14 @@ void auction_finish(room_t *r, time_t now) {
     if (it && it->status == IS_ON_AUCTION) {
         if (it->winner[0] != '\0') {
             it->status = IS_SOLD;
-            item_save();
+            item_save(it);
             logger_log(LOG_INFO, subj, "SOLD item=%d to=%s price=%lld",
                        it->id, it->winner, it->current_price);
             session_broadcast_room(r->id, NULL, "NOTIFY %s %d %s %lld",
                                    EVT_SOLD, it->id, it->winner, it->current_price);
         } else {
             it->status = IS_UNSOLD;
-            item_save();
+            item_save(it);
             logger_log(LOG_INFO, subj, "UNSOLD item=%d", it->id);
             session_broadcast_room(r->id, NULL, "NOTIFY %s %d", EVT_UNSOLD, it->id);
         }
@@ -127,7 +127,6 @@ void auction_send_state(session_t *s, const room_t *r) {
 }
 
 void auction_resume_all(time_t now) {
-    int changed = 0;
     for (int i = 0; i < room_capacity(); i++) {
         room_t *r = room_at(i);
         if (!r) continue;
@@ -148,7 +147,7 @@ void auction_resume_all(time_t now) {
                                "STORAGE room %d has multiple ON_AUCTION; demoting item %d",
                                r->id, it->id);
                     it->status = IS_PENDING;
-                    changed = 1;
+                    item_save(it);
                 }
             }
         }
@@ -161,16 +160,13 @@ void auction_resume_all(time_t now) {
             auction_start_next(r, now);
         }
     }
-    if (changed) {
-        item_save();
-    }
 }
 
 static void do_buy_now(session_t *s, room_t *r, item_t *it, time_t now) {
     it->current_price = it->buy_now_price;
     snprintf(it->winner, sizeof(it->winner), "%s", s->username);
     it->status = IS_SOLD;
-    item_save();
+    item_save(it);
 
     cmd_reply(s, RC_OK, "Bought item %d price %lld", it->id, it->buy_now_price);
 
@@ -227,7 +223,7 @@ int cmd_bid(session_t *s, int argc, char *argv[]) {
 
     it->current_price = price_ll;
     snprintf(it->winner, sizeof(it->winner), "%s", s->username);
-    item_save();
+    item_save(it);
 
     r->countdown_stage = 0;
     r->deadline = now + AUCTION_IDLE_SEC;

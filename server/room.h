@@ -16,7 +16,7 @@ typedef struct {
 } room_t;
 
 int     room_load(void);
-int     room_save(void);
+int     room_save(const room_t *r);   /* thêm phòng mới; 0/-1 */
 room_t *room_find(int room_id);
 room_t *room_at(int index);
 int     room_capacity(void);

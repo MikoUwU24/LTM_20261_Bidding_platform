@@ -44,6 +44,8 @@
 
 ## ADR-05: Lưu trữ file văn bản, bộ nhớ là bản chính, ghi đè qua file tạm + `rename()`
 
+> **Đã thay thế bởi ADR-11.** Phần "bộ nhớ là bản chính" vẫn giữ.
+
 - **Quyết định:** Nạp toàn bộ `data/*.txt` lúc khởi động vào mảng tĩnh; sau mỗi thay đổi trạng thái, ghi lại **cả file** vào `<file>.tmp` rồi `rename()` (Ch2 s27). Dữ liệu nhỏ nên chi phí chấp nhận được.
 - `storage.c` chỉ cung cấp hàm đọc/ghi dòng chung; **định dạng bản ghi do từng module** (`account/room/item`) tự viết → các agent làm song song không đụng nhau.
 
@@ -85,4 +87,12 @@ Bước 1–5 do `handler.c` làm chung; bước 6–8 trong hàm `cmd_xxx` củ
 - Tài khoản, phòng, vật phẩm (kể cả `current_price`, `winner`) được nạp lại; không phiên nào tồn tại.
 - Phòng có vật phẩm `ON_AUCTION` → bộ đếm khởi động lại từ đầu (`stage = 0`, `deadline = now + AUCTION_IDLE_SEC`).
 - Phòng không có `ON_AUCTION` nhưng còn `PENDING` → đưa vật phẩm `PENDING` đầu tiên lên.
-- `next_room_id`, `next_item_id` = id lớn nhất trong file + 1.
+- `next_room_id`, `next_item_id` = id lớn nhất trong CSDL + 1.
+
+## ADR-11: Lưu trữ bằng SQLite (thay ADR-05)
+
+- **Bối cảnh:** Ghi lại cả file sau mỗi lần tố giá, không `fsync`, dòng sai định dạng bị mất ở lần ghi kế tiếp, và server chạy với dữ liệu rỗng khi không đọc được file.
+- **Quyết định:** Dùng thư viện `libsqlite3`, một file `data/bidding.db`. Đây là **ngoại lệ** của luật "chỉ dùng kiến thức trong slide", do người dùng quyết định ngày 2026-12-25. SQLite chạy trong tiến trình server, không thêm luồng, tiến trình hay socket nên không ảnh hưởng ADR-01.
+- Mảng tĩnh trong bộ nhớ vẫn là bản chính: nạp một lần lúc khởi động, chỉ ghi dòng thay đổi. Chỉ `server/storage.c` gọi API SQLite; câu SQL nằm trong từng module và luôn truyền dữ liệu qua tham số `?`.
+- Dùng journal mặc định (không WAL) vì WAL cần bộ nhớ chia sẻ, không đáng tin trên ổ Windows gắn vào WSL (`/mnt/c`).
+- **Hệ quả:** Cần `libsqlite3-dev` khi build. Mỗi lần ghi chờ đĩa (`synchronous = FULL`) và chặn vòng lặp `select()` trong lúc đó; khi CSDL bị tiến trình khác khóa thì chờ tối đa `DB_BUSY_TIMEOUT_MS`.

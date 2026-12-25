@@ -10,8 +10,8 @@ client_open B
 # AT-05: REGISTER và lưu hash (không lưu mật khẩu rõ)
 client_send A "REGISTER bob secret1"
 if expect_line A "^201 Registered bob$" &&
-   grep -q "^bob " "$TEST_TMP/data/accounts.txt" &&
-   ! grep -q "secret1" "$TEST_TMP/data/accounts.txt"; then
+   db_query "SELECT username, length(salt), length(hash) FROM accounts" | grep -qx "bob|16|16" &&
+   ! grep -q "secret1" "$TEST_TMP/data/bidding.db"; then
     pass_at "AT-05"
 else
     fail_at "AT-05" "register or password hash storage failed"

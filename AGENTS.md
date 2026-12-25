@@ -47,7 +47,7 @@ Build phải sạch với `-Wall -Wextra -Werror`. Trước khi báo hoàn thàn
 | `server/item.c` | Đăng bán, rút vật phẩm, hàng đợi FIFO |
 | `server/auction.c` | Tố giá, mua ngay, bộ đếm ngược |
 | `server/handler.c` | Phân tích lệnh, kiểm tra quyền, gọi module nghiệp vụ |
-| `server/storage.c` | Đọc/ghi `data/*.txt` |
+| `server/storage.c` | Lớp duy nhất gọi SQLite (`data/bidding.db`) |
 | `server/logger.c` | Ghi `logs/server.log` |
 | `client/` | CLI client, `select()` trên `stdin` + socket |
 | `tests/` | `lib.sh` + `at_*.sh` (kịch bản `nc` theo `AT-*`), `unit/` (unit test C với `assert`) |
@@ -89,7 +89,7 @@ Thứ tự kiểm tra quyền trong `handler.c`: đăng nhập → ở trong ph�
 
 ## Lưu trữ và log
 
-- Dữ liệu ở `data/accounts.txt`, `data/rooms.txt`, `data/items.txt`, mỗi dòng một bản ghi (định dạng ở [README §7](README.md#7-lưu-trữ-dữ-liệu-và-ghi-log)). Ghi file qua file tạm rồi `rename()` để không hỏng dữ liệu khi crash.
+- Dữ liệu ở SQLite `data/bidding.db`, các bảng `accounts`, `rooms`, `items` (định dạng ở [specs/04](docs/specs/04-storage-and-log-spec.md)). Chỉ `server/storage.c` gọi API SQLite; dữ liệu luôn truyền qua tham số `?`, không ghép vào chuỗi SQL.
 - **Không bao giờ lưu mật khẩu dạng rõ** — lưu hash có salt.
 - Mọi hành động thay đổi trạng thái và mọi lệnh bị từ chối đều phải gọi logger:
   `[YYYY-MM-DD HH:MM:SS] [LEVEL] <ip:port|username> <ACTION> <args> <OK|REJECT(code)>`.
