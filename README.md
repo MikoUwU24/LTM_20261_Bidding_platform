@@ -4,6 +4,10 @@ Bài tập lớn môn **Lập trình mạng** (Network Programming) — Trườn
 
 Hệ thống client/server cho phép nhiều người dùng cùng tham gia các phòng đấu giá theo thời gian thực. Server và client được viết bằng **C/C++ trên Linux**, giao tiếp qua **TCP stream socket** bằng một **giao thức dạng văn bản (text-based) tự định nghĩa**.
 
+**Bản chạy thử trực tuyến:** <https://bidding-platform-ktdq.onrender.com/>
+
+> Bản này chạy trên gói miễn phí của Render: lần truy cập đầu sau một thời gian không dùng có thể mất khoảng một phút, và tài khoản, phòng, vật phẩm bị xóa mỗi khi dịch vụ khởi động lại hoặc được triển khai lại.
+
 > **Tài liệu kỹ thuật chi tiết cho Dev / AI Agent:** Xem bản đồ tài liệu tại [`docs/README.md`](docs/README.md) (gồm [`docs/brief/`](docs/brief/00-project-brief.md), [`docs/specs/`](docs/specs/01-functional-spec.md), [`docs/plans/`](docs/plans/01-execution-plan.md)) và quy ước [`AGENTS.md`](AGENTS.md).
 
 ---
