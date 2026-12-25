@@ -6,7 +6,6 @@
 #include "server/item.h"
 #include "server/logger.h"
 #include "server/storage.h"
-#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -45,23 +44,22 @@ int room_member_count(int room_id) {
     return count;
 }
 
-static int room_line_cb(char *line, void *ctx) {
+static int room_row_cb(int ncol, char **tokens, void *ctx) {
+    (void)ncol;
     (void)ctx;
-    char *tokens[4];
-    int n = parse_tokenize(line, tokens, 4);
-    if (n != 3) {
-        logger_log(LOG_WARN, "server", "STORAGE invalid room line");
-        return 0;
-    }
-
     long long id_ll = 0;
-    if (parse_ll(tokens[0], 1, 1000000000LL, &id_ll) < 0 ||
-        !parse_valid_username(tokens[1]) ||
-        !parse_valid_text(tokens[2], 1, MAX_ROOM_NAME)) {
-        logger_log(LOG_WARN, "server", "STORAGE malformed room entry");
+    if (parse_ll(tokens[0], 1, 1000000000LL, &id_ll) < 0) {
+        logger_log(LOG_WARN, "server", "STORAGE invalid room id %s", tokens[0]);
         return 0;
     }
-    if (room_find((int)id_ll) != NULL) return 0;
+    /* Dòng bị bỏ qua vẫn nằm trong CSDL nên id của nó không được cấp lại */
+    if (id_ll >= g_next_room_id) g_next_room_id = (int)id_ll + 1;
+
+    if (!parse_valid_username(tokens[1]) ||
+        !parse_valid_text(tokens[2], 1, MAX_ROOM_NAME)) {
+        logger_log(LOG_WARN, "server", "STORAGE malformed room %lld", id_ll);
+        return 0;
+    }
 
     int slot = -1;
     for (int i = 0; i < MAX_ROOMS; i++) {
@@ -81,36 +79,21 @@ static int room_line_cb(char *line, void *ctx) {
     r->id = (int)id_ll;
     snprintf(r->owner, sizeof(r->owner), "%s", tokens[1]);
     snprintf(r->name, sizeof(r->name), "%s", tokens[2]);
-    if (r->id >= g_next_room_id) {
-        g_next_room_id = r->id + 1;
-    }
-    return 0;
-}
-
-static int room_writer_cb(FILE *fp, void *ctx) {
-    (void)ctx;
-    for (int i = 0; i < MAX_ROOMS; i++) {
-        if (!g_rooms[i].in_use) continue;
-        if (fprintf(fp, "%d %s \"%s\"\n",
-                    g_rooms[i].id,
-                    g_rooms[i].owner,
-                    g_rooms[i].name) < 0) {
-            return -1;
-        }
-    }
     return 0;
 }
 
 int room_load(void) {
     memset(g_rooms, 0, sizeof(g_rooms));
     g_next_room_id = 1;
-    return storage_read_lines(ROOMS_FILE, room_line_cb, NULL);
+    return storage_query("SELECT id, owner, name FROM rooms ORDER BY id",
+                         room_row_cb, NULL);
 }
 
-int room_save(void) {
-    if (storage_write_file(ROOMS_FILE, room_writer_cb, NULL) < 0) {
-        logger_log(LOG_ERROR, "server", "STORAGE write %s failed: %s",
-                   ROOMS_FILE, strerror(errno));
+int room_save(const room_t *r) {
+    if (storage_run("INSERT INTO rooms (id, owner, name) VALUES (?, ?, ?)",
+                    "iss", (long long)r->id, r->owner, r->name) < 0) {
+        logger_log(LOG_ERROR, "server", "STORAGE write rooms failed: %s",
+                   storage_error());
         return -1;
     }
     return 0;
@@ -151,7 +134,12 @@ int cmd_create_room(session_t *s, int argc, char *argv[]) {
     snprintf(r->owner, sizeof(r->owner), "%s", s->username);
     snprintf(r->name, sizeof(r->name), "%s", name);
 
-    room_save();
+    if (room_save(r) < 0) {
+        r->in_use = 0;
+        g_next_room_id--;
+        cmd_reply(s, RC_INTERNAL, "Internal error");
+        return 0;
+    }
 
     s->room_id = r->id;
     s->state = SS_IN_ROOM;

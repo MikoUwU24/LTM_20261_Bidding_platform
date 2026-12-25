@@ -6,7 +6,6 @@
 #include "server/logger.h"
 #include "server/room.h"
 #include "server/storage.h"
-#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -76,26 +75,27 @@ int item_pending_count(int room_id) {
     return count;
 }
 
-static int item_line_cb(char *line, void *ctx) {
+static int item_row_cb(int ncol, char **tokens, void *ctx) {
+    (void)ncol;
     (void)ctx;
-    char *tokens[10];
-    int n = parse_tokenize(line, tokens, 10);
-    if (n != 9) {
-        logger_log(LOG_WARN, "server", "STORAGE invalid item line");
-        return 0;
-    }
-
     long long id_ll = 0, rid_ll = 0, start_ll = 0, buy_ll = 0, cur_ll = 0;
     item_status_t st;
-    if (parse_ll(tokens[0], 1, 1000000000LL, &id_ll) < 0 ||
-        parse_ll(tokens[1], 1, 1000000000LL, &rid_ll) < 0 ||
+    if (parse_ll(tokens[0], 1, 1000000000LL, &id_ll) < 0) {
+        logger_log(LOG_WARN, "server", "STORAGE invalid item id %s", tokens[0]);
+        return 0;
+    }
+    /* Dòng bị bỏ qua vẫn nằm trong CSDL nên id của nó không được cấp lại */
+    if (id_ll >= g_next_item_id) g_next_item_id = (int)id_ll + 1;
+
+    if (parse_ll(tokens[1], 1, 1000000000LL, &rid_ll) < 0 ||
         item_status_parse(tokens[2], &st) < 0 ||
         parse_ll(tokens[3], 1, MAX_PRICE, &start_ll) < 0 ||
         parse_ll(tokens[4], 1, MAX_PRICE, &buy_ll) < 0 ||
         parse_ll(tokens[5], 1, MAX_PRICE, &cur_ll) < 0 ||
+        (tokens[6][0] != '\0' && !parse_valid_username(tokens[6])) ||
         !parse_valid_text(tokens[7], 1, MAX_ITEM_NAME) ||
         !parse_valid_text(tokens[8], 0, MAX_ITEM_DESC)) {
-        logger_log(LOG_WARN, "server", "STORAGE malformed item entry");
+        logger_log(LOG_WARN, "server", "STORAGE malformed item %lld", id_ll);
         return 0;
     }
 
@@ -104,7 +104,6 @@ static int item_line_cb(char *line, void *ctx) {
                    id_ll, rid_ll);
         return 0;
     }
-    if (item_find((int)id_ll) != NULL) return 0;
 
     int slot = -1;
     for (int i = 0; i < MAX_ITEMS; i++) {
@@ -127,48 +126,48 @@ static int item_line_cb(char *line, void *ctx) {
     it->start_price = start_ll;
     it->buy_now_price = buy_ll;
     it->current_price = cur_ll;
-    if (strcmp(tokens[6], "-") != 0 && parse_valid_username(tokens[6])) {
-        snprintf(it->winner, sizeof(it->winner), "%s", tokens[6]);
-    } else {
-        it->winner[0] = '\0';
-    }
+    snprintf(it->winner, sizeof(it->winner), "%s", tokens[6]);
     snprintf(it->name, sizeof(it->name), "%s", tokens[7]);
     snprintf(it->desc, sizeof(it->desc), "%s", tokens[8]);
-
-    if (it->id >= g_next_item_id) {
-        g_next_item_id = it->id + 1;
-    }
-    return 0;
-}
-
-static int item_writer_cb(FILE *fp, void *ctx) {
-    (void)ctx;
-    for (int i = 0; i < MAX_ITEMS; i++) {
-        if (!g_items[i].in_use) continue;
-        item_t *it = &g_items[i];
-        const char *win = (it->winner[0] != '\0') ? it->winner : "-";
-        if (fprintf(fp, "%d %d %s %lld %lld %lld %s \"%s\" \"%s\"\n",
-                    it->id, it->room_id, item_status_name(it->status),
-                    it->start_price, it->buy_now_price, it->current_price,
-                    win, it->name, it->desc) < 0) {
-            return -1;
-        }
-    }
     return 0;
 }
 
 int item_load(void) {
     memset(g_items, 0, sizeof(g_items));
     g_next_item_id = 1;
-    return storage_read_lines(ITEMS_FILE, item_line_cb, NULL);
+    return storage_query("SELECT id, room_id, status, start_price, buy_now_price,"
+                         " current_price, winner, name, description"
+                         " FROM items ORDER BY id",
+                         item_row_cb, NULL);
 }
 
-int item_save(void) {
-    if (storage_write_file(ITEMS_FILE, item_writer_cb, NULL) < 0) {
-        logger_log(LOG_ERROR, "server", "STORAGE write %s failed: %s",
-                   ITEMS_FILE, strerror(errno));
+static int item_write(const item_t *it) {
+    return storage_run("INSERT INTO items (id, room_id, status, start_price, buy_now_price,"
+                       " current_price, winner, name, description)"
+                       " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                       " ON CONFLICT (id) DO UPDATE SET status = excluded.status,"
+                       " current_price = excluded.current_price, winner = excluded.winner",
+                       "iisiiisss",
+                       (long long)it->id, (long long)it->room_id, item_status_name(it->status),
+                       it->start_price, it->buy_now_price, it->current_price,
+                       it->winner, it->name, it->desc);
+}
+
+int item_save(item_t *it) {
+    it->dirty = 1;
+
+    /* Ghi kèm các vật phẩm mà lần lưu trước bị lỗi */
+    int rc = storage_run("BEGIN IMMEDIATE", "");
+    for (int i = 0; i < MAX_ITEMS && rc == 0; i++) {
+        if (g_items[i].in_use && g_items[i].dirty) rc = item_write(&g_items[i]);
+    }
+    if (rc == 0) rc = storage_run("COMMIT", "");
+    if (rc < 0) {
+        logger_log(LOG_ERROR, "server", "STORAGE write items failed: %s", storage_error());
+        storage_run("ROLLBACK", "");
         return -1;
     }
+    for (int i = 0; i < MAX_ITEMS; i++) g_items[i].dirty = 0;
     return 0;
 }
 
@@ -226,7 +225,7 @@ int cmd_add_item(session_t *s, int argc, char *argv[]) {
     snprintf(it->name, sizeof(it->name), "%s", name);
     snprintf(it->desc, sizeof(it->desc), "%s", desc);
 
-    if (item_save() < 0) {
+    if (item_save(it) < 0) {
         it->in_use = 0;
         g_next_item_id--;
         cmd_reply(s, RC_INTERNAL, "Internal error");
@@ -263,7 +262,7 @@ int cmd_remove_item(session_t *s, int argc, char *argv[]) {
     }
 
     it->status = IS_REMOVED;
-    item_save();
+    item_save(it);
 
     cmd_reply(s, RC_OK, "Item removed %d", it->id);
     session_broadcast_room(s->room_id, NULL, "NOTIFY %s %d", EVT_ITEM_REMOVED, it->id);

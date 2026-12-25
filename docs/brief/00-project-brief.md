@@ -52,13 +52,13 @@
 ### Trong phạm vi
 - Server C11 trên Linux/WSL, `select()`, giao thức dòng văn bản `\r\n`.
 - Client CLI (`select()` trên `stdin` + socket).
-- Lưu file văn bản `data/*.txt`, log `logs/server.log`.
+- Lưu dữ liệu bằng SQLite `data/bidding.db` (ADR-11), log `logs/server.log`.
 - Script kiểm thử bằng `bash` + `nc` (`tests/`), unit test C thuần (`tests/unit/`).
 
 ### Ngoài phạm vi (không code)
 - GUI, web, mã hoá TLS, IPv6, UDP, đa luồng, đa tiến trình.
 - Xoá phòng, đổi mật khẩu, nạp/thanh toán tiền, lịch sử giao dịch chi tiết, chat trong phòng.
-- Cơ sở dữ liệu, thư viện ngoài (OpenSSL, libevent, JSON…).
+- CSDL dạng server (PostgreSQL, MySQL…), thư viện ngoài khác SQLite (OpenSSL, libevent, JSON…).
 
 ---
 

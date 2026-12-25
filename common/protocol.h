@@ -115,16 +115,16 @@
 #define LOG_FILE "logs/server.log"
 #endif
 
-#ifndef ACCOUNTS_FILE
-#define ACCOUNTS_FILE "data/accounts.txt"
+#ifndef DB_FILE
+#define DB_FILE "data/bidding.db"
 #endif
 
-#ifndef ROOMS_FILE
-#define ROOMS_FILE "data/rooms.txt"
+#ifndef DB_BUSY_TIMEOUT_MS
+#define DB_BUSY_TIMEOUT_MS 500
 #endif
 
-#ifndef ITEMS_FILE
-#define ITEMS_FILE "data/items.txt"
+#ifndef DB_MAX_COLUMNS
+#define DB_MAX_COLUMNS 16
 #endif
 
 /* Response codes */

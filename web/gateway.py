@@ -7,14 +7,17 @@ session cookie and its own TCP connection, so one browser is one logged-in user.
 import gzip
 import json
 import os
+import pathlib
 import queue
 import re
 import secrets
 import socket
+import sqlite3
 import sys
 import threading
 import time
 from collections import deque
+from contextlib import closing
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
@@ -346,23 +349,35 @@ def read_text_file(rel_path: str, tail_lines: int) -> str:
         return f"Error reading {rel_path}: {e}"
 
 
-FIELD_RE = re.compile(r'"([^"]*)"|(\S+)')
+DB_URI = pathlib.Path(ROOT_DIR, "data/bidding.db").as_uri() + "?mode=ro"
+ROOMS_SQL = "SELECT id, owner, name FROM rooms ORDER BY id"
+ITEMS_SQL = """SELECT id, room_id, status, start_price, buy_now_price, current_price,
+    CASE winner WHEN '' THEN '-' ELSE winner END, name, description FROM items ORDER BY id"""
 SOLD_RE = re.compile(r"\[([^\]]+)\] \[INFO \] room=\d+ SOLD item=(\d+) to=")
 RESULTS_MAX = 50
 
 
-def read_records(rel_path: str, fields: int) -> list:
-    """Parse a data file (docs/specs/04 section 2), skipping malformed lines."""
+def read_records(sql: str) -> list:
+    """Run a read-only query on the server's database (docs/specs/04 section 2)."""
     try:
-        with open(os.path.join(ROOT_DIR, rel_path), encoding="utf-8", errors="replace") as f:
-            rows = [[a or b for a, b in FIELD_RE.findall(line)] for line in f]
-    except OSError:
+        with closing(sqlite3.connect(DB_URI, uri=True, timeout=1)) as db:
+            return [[str(v) for v in row] for row in db.execute(sql).fetchall()]
+    except sqlite3.Error as e:
+        print(f"Cannot read database: {e}", file=sys.stderr, flush=True)
         return []
-    return [r for r in rows if len(r) == fields]
+
+
+def table_text(sql: str, quoted: int = 0) -> str:
+    """Last 100 rows as text, with the last `quoted` columns in double quotes."""
+    lines = []
+    for row in read_records(sql)[-100:]:
+        split = len(row) - quoted
+        lines.append(" ".join(row[:split] + [f'"{v}"' for v in row[split:]]))
+    return "\n".join(lines)
 
 
 class SoldTimes:
-    """Item id -> time sold. items.txt has no time, so it comes from server.log,
+    """Item id -> time sold. The items table has no time, so it comes from server.log,
     reading only what was appended since the last call."""
 
     def __init__(self):
@@ -395,12 +410,12 @@ SOLD_TIMES = SoldTimes()
 
 def auction_results() -> dict:
     rooms = {}
-    for room_id, owner, name in read_records("data/rooms.txt", 3):
+    for room_id, owner, name in read_records(ROOMS_SQL):
         rooms[room_id] = {"id": room_id, "name": name, "owner": owner, "live": None,
                           "pending": 0, "sold": 0, "unsold": 0}
     times = SOLD_TIMES.get()
     sold = []
-    for item_id, room_id, status, _, _, price, winner, name, _ in read_records("data/items.txt", 9):
+    for item_id, room_id, status, _, _, price, winner, name, _ in read_records(ITEMS_SQL):
         room = rooms.get(room_id)
         if room is None:
             continue
@@ -522,9 +537,9 @@ class GatewayHandler(BaseHTTPRequestHandler):
                 self._send_json(403, {"error": "Admin only"})
                 return
             self._send_json(200, {
-                "accounts": read_text_file("data/accounts.txt", 100),
-                "rooms": read_text_file("data/rooms.txt", 100),
-                "items": read_text_file("data/items.txt", 100),
+                "accounts": table_text("SELECT username, salt, hash FROM accounts ORDER BY rowid"),
+                "rooms": table_text(ROOMS_SQL, quoted=1),
+                "items": table_text(ITEMS_SQL, quoted=2),
                 "log": read_text_file("logs/server.log", 120),
             })
         else:

@@ -156,6 +156,16 @@ expect_no_line() {
     return 0
 }
 
+# Chạy SQL trên CSDL của server đang thử, in mỗi dòng dạng a|b|c
+db_query() {
+    python3 - "$TEST_TMP/data/bidding.db" "$1" <<'PY'
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1], timeout=2)
+for row in db.execute(sys.argv[2]):
+    print("|".join(map(str, row)))
+PY
+}
+
 login_as() {
     local name="$1"
     local user="$2"

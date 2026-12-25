@@ -26,7 +26,7 @@
 
 - **`REQ-ACC-001`** `REGISTER <username> <password>` khi chưa đăng nhập. `username`: 3..32 ký tự `[A-Za-z0-9_]`; `password`: 4..64 ký tự in được, không khoảng trắng, không `"`. Sai → `400`.
 - **`REQ-ACC-002`** Username đã tồn tại (so sánh phân biệt hoa thường) → `409`. Đạt `MAX_ACCOUNTS` → `500`.
-- **`REQ-ACC-003`** Lưu `username salt hash` vào `data/accounts.txt` ngay sau khi tạo (ADR-05, ADR-06). Không bao giờ lưu/log mật khẩu rõ.
+- **`REQ-ACC-003`** Lưu `username salt hash` vào bảng `accounts` ngay sau khi tạo (ADR-11, ADR-06). Không bao giờ lưu/log mật khẩu rõ.
 - **`REQ-ACC-004`** Đăng ký **không** tự đăng nhập.
 
 ## 4. Đăng nhập & phiên — tiêu chí #4
@@ -57,7 +57,7 @@
 
 ## 6. Phòng — tiêu chí #6, #7, #10
 
-- **`REQ-ROOM-001` (#6)** `CREATE_ROOM "<name>"`: tên 1..64 ký tự, không `"`, không ký tự điều khiển. Cấp `room_id` tăng dần từ 1. Người tạo thành owner và **tự vào phòng** (`IN_ROOM`). Lưu `data/rooms.txt`. Đạt `MAX_ROOMS` → `500`.
+- **`REQ-ROOM-001` (#6)** `CREATE_ROOM "<name>"`: tên 1..64 ký tự, không `"`, không ký tự điều khiển. Cấp `room_id` tăng dần từ 1. Người tạo thành owner và **tự vào phòng** (`IN_ROOM`). Lưu bảng `rooms`; lỗi ghi → hoàn tác, `500`. Đạt `MAX_ROOMS` → `500`.
 - **`REQ-ROOM-002` (#7)** `LIST_ROOMS`: mọi phòng, theo `room_id` tăng dần, mỗi phòng gồm id, owner, tên, số người đang ở trong phòng (cả owner nếu đang trong), id vật phẩm `ON_AUCTION` (`-` nếu không có), số vật phẩm `PENDING`.
 - **`REQ-ROOM-003` (#10)** `JOIN_ROOM <room_id>`: phòng không tồn tại → `404`; đang ở phòng (kể cả phòng đó) → `409`. Thành công: phản hồi, broadcast `USER_JOINED` cho **người khác** trong phòng, rồi gửi riêng cho người vào: `AUCTION_START` của vật phẩm đang đấu giá (nếu có) và `NEW_BID` với giá hiện tại (nếu đã có người đặt).
 - **`REQ-ROOM-004` (#10)** Mỗi người chỉ ở **một** phòng; owner rời phòng vẫn là owner, phòng và phiên đấu giá vẫn chạy; owner vào lại phòng mình bằng `JOIN_ROOM`.
@@ -67,7 +67,7 @@
 
 - **`REQ-ITEM-001` (#8)** `ADD_ITEM "<name>" "<desc>" <start_price> <buy_now_price>` chỉ owner đang trong phòng. Tên 1..64, mô tả 0..256 ký tự (không `"`, không ký tự điều khiển). Giá: số nguyên thập phân, chỉ chữ số, `1 ≤ giá ≤ MAX_PRICE`; sai định dạng → `400`.
 - **`REQ-ITEM-002` (#8)** `buy_now_price <= start_price` → `422`. Phòng đã có `MAX_PENDING_PER_ROOM` vật phẩm `PENDING` hoặc toàn hệ thống đạt `MAX_ITEMS` → `409`.
-- **`REQ-ITEM-003` (#8)** Vật phẩm mới: `item_id` tăng dần toàn hệ thống, `status = PENDING`, `current_price = start_price`, `winner` rỗng. Hàng đợi FIFO theo `item_id` tăng dần. Lưu `data/items.txt`. Phản hồi `201`, broadcast `ITEM_ADDED` cho cả phòng.
+- **`REQ-ITEM-003` (#8)** Vật phẩm mới: `item_id` tăng dần toàn hệ thống, `status = PENDING`, `current_price = start_price`, `winner` rỗng. Hàng đợi FIFO theo `item_id` tăng dần. Lưu bảng `items`. Phản hồi `201`, broadcast `ITEM_ADDED` cho cả phòng.
 - **`REQ-ITEM-004` (#8)** Nếu phòng chưa có vật phẩm `ON_AUCTION` → vật phẩm `PENDING` đầu hàng đợi lên sàn ngay (spec 03 §6 `auction_start_next`), broadcast `AUCTION_START`.
 - **`REQ-ITEM-005` (#9)** `REMOVE_ITEM <item_id>`: chỉ owner; không thuộc phòng → `404`; không ở `PENDING` → `409`. Thành công: `status = REMOVED`, lưu file, phản hồi, broadcast `ITEM_REMOVED`.
 - `LIST_ITEMS` (hỗ trợ #8, #10): vật phẩm `ON_AUCTION` trước, rồi các `PENDING` theo FIFO.

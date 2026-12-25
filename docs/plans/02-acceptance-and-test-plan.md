@@ -32,7 +32,7 @@ Mỗi AT in `PASS AT-xx` hoặc `FAIL AT-xx: <lý do>`.
 | **AT-02** | 1 | STREAM-002 | **When** gửi trong một lần `REGISTER usr1 pass1\r\nLOGIN usr1 pass1\r\nLIST_ROOMS\r\n` (dính gói). **Then** 3 phản hồi theo đúng thứ tự. | `201` → `200` → `200 ROOMS 0` | ☑ |
 | **AT-03** | 1 | STREAM-003 | **When** gửi 5000 ký tự `A` không xuống dòng. **Then** server báo lỗi và đóng kết nối; client khác vẫn hoạt động. | `400 Line too long`, kết nối A đóng, log `LINE_TOO_LONG` | ☑ |
 | **AT-04** | 2 | IO-002, IO-005 | **Given** server build `-DMAX_CLIENTS=2`. **When** 3 client kết nối, 2 client đầu gửi lệnh xen kẽ. **Then** client thứ 3 bị từ chối, 2 client đầu được phục vụ đồng thời. | Client 3: `503 Server busy`; client 1–2 nhận phản hồi | ☑ |
-| **AT-05** | 3 | ACC-001..003 | **When** `REGISTER bob secret1`. **Then** tạo tài khoản; `data/accounts.txt` có `bob` nhưng **không** chứa `secret1`. | `201 Registered bob` | ☑ |
+| **AT-05** | 3 | ACC-001..003 | **When** `REGISTER bob secret1`. **Then** tạo tài khoản; bảng `accounts` có `bob` nhưng `data/bidding.db` **không** chứa `secret1`. | `201 Registered bob` | ☑ |
 | **AT-06** | 3 | ACC-001, ACC-002 | **When** `REGISTER bob x2345` lần 2; `REGISTER ab pass1`; `REGISTER bo-b pass1`. | `409`, `400`, `400` | ☑ |
 | **AT-07** | 3, 4 | ACC-003, SES-002 | **Given** đã `REGISTER bob secret1`, khởi động lại server. **When** `LOGIN bob secret1`, rồi client khác `LOGIN bob wrong`. | `200`; `401 Invalid username or password` | ☑ |
 | **AT-08** | 4 | SES-003 | **Given** A đã `LOGIN bob`. **When** B `LOGIN bob secret1`; A gửi `LOGIN bob secret1`. | B: `409 Account is logged in elsewhere`; A: `409 Already logged in` | ☑ |
